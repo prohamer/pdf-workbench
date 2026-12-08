@@ -3,9 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>PDFtoolV4</title>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<title>PDF 工作台</title>
+<script src="vendor/pdf.min.js"></script>
+<script src="vendor/pdf-lib.min.js"></script>
 <style>
   :root{
     --bg:#e6e8ee;--panel:#ffffff;--ink:#1a1f28;--muted:#6b7280;--faint:#9aa1ac;
@@ -127,6 +127,10 @@
   .stage.text #overlay{cursor:text}
   .stage.erase #overlay{cursor:cell}
   .tinput{position:absolute;z-index:9;border:1px solid var(--accent);border-radius:4px;padding:2px 5px;font-family:var(--sans);background:#fff;box-shadow:var(--shadow);outline:none;min-width:80px}
+  .selbtn{position:absolute;z-index:10;display:none;width:22px;height:22px;border-radius:50%;border:none;background:var(--danger);color:#fff;box-shadow:var(--shadow);align-items:center;justify-content:center;padding:0;line-height:0}
+  .selbtn.show{display:flex}
+  .selbtn svg{width:13px;height:13px}
+  .stage.select #overlay{cursor:default}
 
   .empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;z-index:8;background:var(--bg)}
   body.has-pages .empty{display:none}
@@ -240,7 +244,7 @@
 
       <div class="drawbar" id="drawbar">
         <div class="tgrp" id="toolSet">
-          <button class="tool active" data-tool="none" title="瀏覽 / 選取（不繪圖）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l7 16 2-7 7-2z"/></svg></button>
+          <button class="tool active" data-tool="none" title="選取 / 移動 / 縮放標註（V）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l7 16 2-7 7-2z"/></svg></button>
           <button class="tool" data-tool="pen" title="畫筆 / 簽名"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19l7-7a2.8 2.8 0 0 0-4-4l-7 7-1 5z"/><path d="M2 22c3-1 5-1 7 0"/></svg></button>
           <button class="tool" data-tool="marker" title="螢光筆"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h6"/><path d="M14 4l6 6-8 8H7l-2-2z"/></svg></button>
           <button class="tool" data-tool="line" title="直線"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 19L19 5"/></svg></button>
@@ -268,6 +272,7 @@
         <div class="pageWrap" id="pageWrap">
           <canvas id="mainCanvas"></canvas>
           <canvas id="overlay"></canvas>
+          <button class="selbtn" id="selDel" title="刪除所選標註 (Delete)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
         </div>
       </div>
     </section>
@@ -290,7 +295,26 @@
       <header>頁碼 <button class="x" id="pnClose">&times;</button></header>
       <div class="body">
         <div class="frow"><label>套用範圍</label>
-          <select id="pnScope"><option value="all">全部頁面</option><option value="selected">僅勾選頁面</option></select>
+          <select id="pnScope">
+            <option value="all">全部頁面</option>
+            <option value="selected">僅勾選頁面</option>
+            <option value="odd">奇數頁</option>
+            <option value="even">偶數頁</option>
+            <option value="multiple">某數的倍數頁</option>
+            <option value="range">自訂範圍</option>
+          </select>
+        </div>
+        <div class="frow" id="pnMultRow" style="display:none"><label>倍數</label>
+          <span style="display:flex;align-items:center;gap:6px;font-size:13px">每 <input type="number" id="pnMult" value="3" min="2" step="1" style="width:64px"> 的倍數頁</span>
+        </div>
+        <div class="frow" id="pnRangeRow" style="display:none"><label>頁面範圍</label>
+          <input type="text" id="pnRange" placeholder="例：1-3, 5, 8-10" style="width:170px">
+        </div>
+        <div class="frow"><label>編號方式</label>
+          <select id="pnMode">
+            <option value="seq">連續編號（1、2、3…）</option>
+            <option value="actual">依實際頁序</option>
+          </select>
         </div>
         <div class="frow"><label>起始頁碼</label><input type="number" id="pnStart" value="1" step="1"></div>
         <div class="frow"><label>前綴</label><input type="text" id="pnPrefix" placeholder="例：1-（章節）"></div>
@@ -416,9 +440,9 @@
 (function(){
   "use strict";
   const { PDFDocument, degrees } = PDFLib;
-  pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-  const PDFJS_CMAPS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/cmaps/";
-  const PDFJS_FONTS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/standard_fonts/";
+  pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdf.worker.min.js";
+  const PDFJS_CMAPS = "vendor/cmaps/";
+  const PDFJS_FONTS = "vendor/standard_fonts/";
 
   // ---------- state ----------
   const docs = new Map();
@@ -431,6 +455,9 @@
   let mainTask = null, dragUid = null, curVP = null, curDpr = 1;
 
   let tool = "none", color = "#4338ca", sizeKey = "medium", drawing = null, erasing = false, erasedFlag = false;
+  // selection / transform state
+  let selShape = null, dragMode = null, dragHandle = null, dragLast = null, dragOrig = null, dragBBox = null, dragMoved = false;
+  const MINSZ = 4, HANDLE_PX = 7;
   const SIZES = { small:{w:1.5,t:13}, medium:{w:3,t:19}, large:{w:6,t:30} };
   const SWATCHES = ["#111827","#1d4ed8","#dc2626","#0f9d58","#f5b400","#ffffff"];
 
@@ -709,12 +736,40 @@
   function drawOverlay(){
     const ctx=els.overlay.getContext("2d");
     ctx.clearRect(0,0,els.overlay.width,els.overlay.height);
-    if(!curVP||!currentUid)return;
+    if(!curVP||!currentUid){ updateSelBtn(); return; }
     const page=pages.find(p=>p.uid===currentUid);
-    const shapes=(ann.get(currentUid)||[]).slice();
+    const list=ann.get(currentUid)||[];
+    if(selShape && !list.includes(selShape)) selShape=null;
+    const shapes=list.slice();
     if(drawing) shapes.push(drawing);
     paintShapes(ctx,shapes,(px,py)=>curVP.convertToViewportPoint(px,py),curVP.scale);
     drawPageNumber(ctx, page.num, (px,py)=>curVP.convertToViewportPoint(px,py), curVP.scale, curVP.viewBox[2]-curVP.viewBox[0], curVP.viewBox[3]-curVP.viewBox[1]);
+    if(selShape && tool==="none") drawSelection(ctx);
+    updateSelBtn();
+  }
+  function drawSelection(ctx){
+    const dpr=curDpr||1, b=shapeBBox(selShape);
+    const [x0,y0]=curVP.convertToViewportPoint(b.x0,b.y0), [x1,y1]=curVP.convertToViewportPoint(b.x1,b.y1);
+    const L=Math.min(x0,x1),T=Math.min(y0,y1),R=Math.max(x0,x1),B=Math.max(y0,y1);
+    ctx.save();
+    ctx.strokeStyle="#4338ca"; ctx.lineWidth=1.2*dpr; ctx.setLineDash([5*dpr,4*dpr]);
+    ctx.strokeRect(L,T,R-L,B-T);
+    ctx.setLineDash([]);
+    const hs=HANDLE_PX*dpr;
+    ctx.fillStyle="#fff"; ctx.strokeStyle="#4338ca"; ctx.lineWidth=1.4*dpr;
+    for(const h of handleDefs(selShape)){ const [cx,cy]=curVP.convertToViewportPoint(h.x,h.y);
+      ctx.beginPath(); ctx.rect(cx-hs/2,cy-hs/2,hs,hs); ctx.fill(); ctx.stroke(); }
+    ctx.restore();
+  }
+  function updateSelBtn(){
+    const btn=$("selDel");
+    if(!selShape || tool!=="none" || !curVP || !(ann.get(currentUid)||[]).includes(selShape)){ btn.classList.remove("show"); return; }
+    const b=shapeBBox(selShape), dpr=curDpr||1;
+    const [cx,cy]=curVP.convertToViewportPoint(b.x1,b.y1); // a top corner in screen
+    const [cx2,cy2]=curVP.convertToViewportPoint(b.x0,b.y0);
+    const topY=Math.min(cy,cy2)/dpr, rightX=Math.max(cx,cx2)/dpr;
+    btn.style.left=(rightX+4)+"px"; btn.style.top=(topY-26)+"px";
+    btn.classList.add("show");
   }
 
   // ---------- page ops ----------
@@ -740,10 +795,11 @@
     const sx=(e.clientX-r.left)*(els.overlay.width/r.width);
     const sy=(e.clientY-r.top)*(els.overlay.height/r.height);
     const [px,py]=curVP.convertToPdfPoint(sx,sy);
-    return { px, py, cssx:e.clientX-r.left, cssy:e.clientY-r.top };
+    return { px, py, sx, sy, cssx:e.clientX-r.left, cssy:e.clientY-r.top };
   }
   function onDown(e){
-    if(tool==="none"||!currentUid||!curVP) return;
+    if(!currentUid||!curVP) return;
+    if(tool==="none"){ selectDown(e); return; }
     e.preventDefault(); els.overlay.setPointerCapture(e.pointerId);
     const p=evtPoint(e), s=SIZES[sizeKey];
     if(tool==="text"){ openText(p); return; }
@@ -755,6 +811,7 @@
   }
   function onMove(e){
     if(!currentUid||!curVP) return;
+    if(tool==="none"){ selectMove(e); return; }
     if(erasing){ const p=evtPoint(e); if(eraseAt(p.px,p.py)) erasedFlag=true; return; }
     if(!drawing) return;
     const p=evtPoint(e);
@@ -762,11 +819,108 @@
     else drawing.b=[p.px,p.py];
     drawOverlay();
   }
-  function onUp(){
+  function onUp(e){
+    if(tool==="none"){ selectUp(e); return; }
     if(erasing){ erasing=false; if(erasedFlag){ erasedFlag=false; commit(); } return; }
     if(!drawing) return;
     const list=ann.get(currentUid)||[]; list.push(drawing); ann.set(currentUid,list);
     drawing=null; refreshThumb(currentUid); drawOverlay(); updateUI(); commit();
+  }
+
+  // ---------- selection / move / resize ----------
+  function shapeBBox(s){
+    if(s.type==="pen"||s.type==="marker"){
+      let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+      for(const[x,y]of s.points){ if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; }
+      return {x0,y0,x1,y1};
+    }
+    if(s.type==="line"||s.type==="arrow"||s.type==="rect"){
+      return {x0:Math.min(s.a[0],s.b[0]),y0:Math.min(s.a[1],s.b[1]),x1:Math.max(s.a[0],s.b[0]),y1:Math.max(s.a[1],s.b[1])};
+    }
+    if(s.type==="text"){ const w=Math.max(8,s.text.length*s.size*0.6); return {x0:s.pos[0],y0:s.pos[1]-s.size,x1:s.pos[0]+w,y1:s.pos[1]}; }
+    if(s.type==="image"){ return {x0:s.pos[0],y0:s.pos[1]-s.h,x1:s.pos[0]+s.w,y1:s.pos[1]}; }
+    return {x0:0,y0:0,x1:0,y1:0};
+  }
+  function moveShape(s,dx,dy){
+    if(s.type==="pen"||s.type==="marker") s.points=s.points.map(([x,y])=>[x+dx,y+dy]);
+    else if(s.type==="text"||s.type==="image") s.pos=[s.pos[0]+dx,s.pos[1]+dy];
+    else { s.a=[s.a[0]+dx,s.a[1]+dy]; s.b=[s.b[0]+dx,s.b[1]+dy]; }
+  }
+  function scalePt(x,y,ax,ay,sx,sy){ return [ax+(x-ax)*sx, ay+(y-ay)*sy]; }
+  function resizeFrom(orig,s,ax,ay,sx,sy,hx,hy){
+    const wf=(Math.abs(sx)+Math.abs(sy))/2;
+    if(orig.type==="pen"||orig.type==="marker"){ s.points=orig.points.map(([x,y])=>scalePt(x,y,ax,ay,sx,sy)); s.width=Math.max(.3,orig.width*wf); }
+    else if(orig.type==="text"){ s.pos=scalePt(orig.pos[0],orig.pos[1],ax,ay,sx,sy); const f=(hy!=="mid")?Math.abs(sy):Math.abs(sx); s.size=Math.max(5,orig.size*f); }
+    else if(orig.type==="image"){ s.pos=scalePt(orig.pos[0],orig.pos[1],ax,ay,sx,sy); s.w=Math.max(4,orig.w*Math.abs(sx)); s.h=Math.max(4,orig.h*Math.abs(sy)); }
+    else { s.a=scalePt(orig.a[0],orig.a[1],ax,ay,sx,sy); s.b=scalePt(orig.b[0],orig.b[1],ax,ay,sx,sy); s.width=Math.max(.3,orig.width*wf); }
+  }
+  function handleDefs(s){
+    const b=shapeBBox(s), mx=(b.x0+b.x1)/2, my=(b.y0+b.y1)/2;
+    return [
+      {hx:"min",hy:"min",x:b.x0,y:b.y0},{hx:"max",hy:"min",x:b.x1,y:b.y0},
+      {hx:"min",hy:"max",x:b.x0,y:b.y1},{hx:"max",hy:"max",x:b.x1,y:b.y1},
+      {hx:"mid",hy:"min",x:mx,y:b.y0},{hx:"mid",hy:"max",x:mx,y:b.y1},
+      {hx:"min",hy:"mid",x:b.x0,y:my},{hx:"max",hy:"mid",x:b.x1,y:my},
+    ];
+  }
+  function hitHandle(s,sx,sy){
+    const tol=HANDLE_PX*(curDpr||1)+5;
+    for(const h of handleDefs(s)){ const [cx,cy]=curVP.convertToViewportPoint(h.x,h.y); if(Math.hypot(sx-cx,sy-cy)<tol) return h; }
+    return null;
+  }
+  function pickShape(px,py){
+    const list=ann.get(currentUid); if(!list) return null;
+    const pad=3;
+    for(let i=list.length-1;i>=0;i--){ const b=shapeBBox(list[i]);
+      if(px>=b.x0-pad&&px<=b.x1+pad&&py>=b.y0-pad&&py<=b.y1+pad) return list[i]; }
+    return null;
+  }
+  function cursorFor(h){ if(h.hx==="mid")return"ns-resize"; if(h.hy==="mid")return"ew-resize";
+    const tl=(h.hx==="min"&&h.hy==="max")||(h.hx==="max"&&h.hy==="min"); return tl?"nwse-resize":"nesw-resize"; }
+  function cloneShape(s){ return JSON.parse(JSON.stringify(s)); }
+  function selectDown(e){
+    e.preventDefault(); els.overlay.setPointerCapture(e.pointerId);
+    const p=evtPoint(e);
+    if(selShape && ann.get(currentUid)?.includes(selShape)){
+      const h=hitHandle(selShape,p.sx,p.sy);
+      if(h && h.hx!=="mid_"){ dragMode="resize"; dragHandle=h; dragOrig=cloneShape(selShape); dragBBox=shapeBBox(selShape); dragMoved=false; return; }
+    }
+    const hit=pickShape(p.px,p.py);
+    if(hit){ selShape=hit; dragMode="move"; dragLast={px:p.px,py:p.py}; dragMoved=false; drawOverlay(); }
+    else { if(selShape){ selShape=null; drawOverlay(); } }
+  }
+  function selectMove(e){
+    const p=evtPoint(e);
+    if(!dragMode){
+      let cur="default";
+      if(selShape && ann.get(currentUid)?.includes(selShape)){
+        const h=hitHandle(selShape,p.sx,p.sy);
+        if(h) cur=cursorFor(h); else if(pickShape(p.px,p.py)) cur="move";
+      } else if(pickShape(p.px,p.py)) cur="move";
+      els.overlay.style.cursor=cur; return;
+    }
+    if(dragMode==="move"){
+      const dx=p.px-dragLast.px, dy=p.py-dragLast.py;
+      if(dx||dy){ moveShape(selShape,dx,dy); dragLast={px:p.px,py:p.py}; dragMoved=true; drawOverlay(); }
+    } else if(dragMode==="resize"){
+      const b=dragBBox, h=dragHandle; const ow=b.x1-b.x0, oh=b.y1-b.y0;
+      let nx0=b.x0,nx1=b.x1,ny0=b.y0,ny1=b.y1;
+      if(h.hx==="min") nx0=Math.min(p.px,b.x1-MINSZ); else if(h.hx==="max") nx1=Math.max(p.px,b.x0+MINSZ);
+      if(h.hy==="min") ny0=Math.min(p.py,b.y1-MINSZ); else if(h.hy==="max") ny1=Math.max(p.py,b.y0+MINSZ);
+      const sx=h.hx==="mid"?1:(nx1-nx0)/ow, sy=h.hy==="mid"?1:(ny1-ny0)/oh;
+      const ax=h.hx==="min"?b.x1:b.x0, ay=h.hy==="min"?b.y1:b.y0;
+      resizeFrom(dragOrig,selShape,ax,ay,sx,sy,h.hx,h.hy); dragMoved=true; drawOverlay();
+    }
+  }
+  function selectUp(){
+    const was=dragMode; dragMode=null; dragHandle=null; dragOrig=null; dragBBox=null;
+    if(was && dragMoved){ refreshThumb(currentUid); updateUI(); commit(); }
+    dragMoved=false;
+  }
+  function deleteSelShape(){
+    if(!selShape) return;
+    const list=ann.get(currentUid); const i=list?list.indexOf(selShape):-1;
+    if(i>=0){ list.splice(i,1); selShape=null; refreshThumb(currentUid); drawOverlay(); updateUI(); commit(); }
   }
   function eraseAt(px,py){
     const list=ann.get(currentUid); if(!list||!list.length)return false;
@@ -787,16 +941,28 @@
     if(s.type==="text"){ const w=s.text.length*s.size*0.6,h=s.size; return px>=s.pos[0]-4&&px<=s.pos[0]+w+4&&py<=s.pos[1]+4&&py>=s.pos[1]-h-4; }
     return false;
   }
-  function openText(p){
+  function openText(p, edit){
     const inp=document.createElement("input"); inp.className="tinput"; inp.type="text"; inp.placeholder="輸入文字…";
-    inp.style.left=p.cssx+"px"; inp.style.top=p.cssy+"px";
-    inp.style.fontSize=(SIZES[sizeKey].t*zoom)+"px"; inp.style.color=color;
-    els.wrap.appendChild(inp); inp.focus();
+    const size = edit? edit.size : SIZES[sizeKey].t;
+    const col = edit? edit.color : color;
+    // position input at the text's screen location
+    let cssx=p?p.cssx:0, cssy=p?p.cssy:0;
+    if(edit){ const [vx,vy]=curVP.convertToViewportPoint(edit.pos[0],edit.pos[1]); cssx=vx/(curDpr||1); cssy=vy/(curDpr||1); inp.value=edit.text; }
+    inp.style.left=cssx+"px"; inp.style.top=cssy+"px";
+    inp.style.fontSize=(size*zoom)+"px"; inp.style.color=col;
+    els.wrap.appendChild(inp); inp.focus(); inp.select();
     let done=false;
     const commitText=()=>{ if(done)return; done=true; const v=inp.value.trim(); inp.remove();
+      if(edit){ if(v){ edit.text=v; } else { const l=ann.get(currentUid); const i=l.indexOf(edit); if(i>=0)l.splice(i,1); if(selShape===edit)selShape=null; }
+        refreshThumb(currentUid); drawOverlay(); updateUI(); commit(); return; }
       if(v){ const list=ann.get(currentUid)||[]; list.push({type:"text",color,size:SIZES[sizeKey].t,pos:[p.px,p.py],text:v}); ann.set(currentUid,list); refreshThumb(currentUid); drawOverlay(); updateUI(); commit(); } };
     inp.addEventListener("keydown",e=>{ if(e.key==="Enter"){e.preventDefault();commitText();} else if(e.key==="Escape"){done=true;inp.remove();} });
     inp.addEventListener("blur",commitText);
+  }
+  function onDblClick(e){
+    if(tool!=="none"||!currentUid||!curVP) return;
+    const p=evtPoint(e); const hit=pickShape(p.px,p.py);
+    if(hit && hit.type==="text"){ selShape=hit; drawOverlay(); openText(null,hit); }
   }
   function clearAnnPage(){ const l=ann.get(currentUid); if(l&&l.length){ ann.set(currentUid,[]); refreshThumb(currentUid); drawOverlay(); updateUI(); commit(); toast("已清除本頁標註"); } }
 
@@ -907,9 +1073,13 @@
   function setTool(t){
     tool=t;
     document.querySelectorAll("#toolSet .tool").forEach(b=>b.classList.toggle("active",b.dataset.tool===t));
-    els.stage.classList.remove("draw","text","erase");
-    if(t==="text")els.stage.classList.add("text"); else if(t==="eraser")els.stage.classList.add("erase"); else if(t!=="none")els.stage.classList.add("draw");
-    els.overlay.style.pointerEvents = t==="none" ? "none" : "auto";
+    els.stage.classList.remove("draw","text","erase","select");
+    if(t==="text")els.stage.classList.add("text"); else if(t==="eraser")els.stage.classList.add("erase"); else if(t==="none")els.stage.classList.add("select"); else els.stage.classList.add("draw");
+    els.overlay.style.pointerEvents="auto";
+    els.overlay.style.cursor = t==="none" ? "default" : "";
+    els.overlay.style.touchAction = t==="none" ? "auto" : "none"; // 選取模式放行觸控捲動
+    if(t!=="none" && selShape){ selShape=null; }
+    drawOverlay();
   }
   function buildSwatches(){
     const box=$("swatches");
@@ -925,6 +1095,9 @@
   function readPnForm(){
     return {
       scope:$("pnScope").value,
+      mult:Math.max(2, parseInt($("pnMult").value,10)||2),
+      range:$("pnRange").value||"",
+      mode:$("pnMode").value,
       start:(parseInt($("pnStart").value,10)||1),
       prefix:$("pnPrefix").value||"", suffix:$("pnSuffix").value||"",
       withTotal:$("pnTotal").checked,
@@ -933,38 +1106,82 @@
     };
   }
   function makeLabel(cfg,n,total){ return cfg.prefix + n + (cfg.withTotal? " / "+total : "") + cfg.suffix; }
-  function pnTargetList(cfg){ return cfg.scope==="selected"?pages.filter(p=>selected.has(p.uid)):pages.slice(); }
+  // 解析「1-3, 5, 8-10」→ 1 起算的頁序集合（支援全形逗號／破折號、開放結尾如「8-」）
+  function parseRange(str, n){
+    const set=new Set();
+    String(str).replace(/[，、；;]/g,",").replace(/[－—–~～]/g,"-").split(",").forEach(part=>{
+      const t=part.replace(/\s+/g,""); if(!t) return;
+      const m=t.match(/^(\d*)-(\d*)$/);
+      if(m){ let a=m[1]===""?1:parseInt(m[1],10), b=m[2]===""?n:parseInt(m[2],10);
+        if(a>b)[a,b]=[b,a]; for(let i=Math.max(1,a);i<=Math.min(n,b);i++) set.add(i); }
+      else if(/^\d+$/.test(t)){ const v=parseInt(t,10); if(v>=1&&v<=n) set.add(v); }
+    });
+    return set;
+  }
+  // 回傳 [{p, idx}]，idx 為頁面在目前順序中的 1 起算位置
+  function pnTargetList(cfg){
+    const all=pages.map((p,i)=>({p,idx:i+1}));
+    switch(cfg.scope){
+      case "selected": return all.filter(o=>selected.has(o.p.uid));
+      case "odd":      return all.filter(o=>o.idx%2===1);
+      case "even":     return all.filter(o=>o.idx%2===0);
+      case "multiple": return all.filter(o=>o.idx%cfg.mult===0);
+      case "range":  { const s=parseRange(cfg.range,pages.length); return all.filter(o=>s.has(o.idx)); }
+      default:         return all;
+    }
+  }
+  // 依編號方式算出每一頁的號碼與總數
+  function pnNumbers(cfg,list){
+    const items=list.filter((o,i)=>!(cfg.skipFirst&&i===0));
+    if(cfg.mode==="actual"){
+      const total=cfg.start+pages.length-1;
+      return { total, items:items.map(o=>({...o, n:cfg.start+o.idx-1})) };
+    }
+    return { total:items.length, items:items.map((o,i)=>({...o, n:cfg.start+i})) };
+  }
+  function emptyMsg(cfg){
+    return {selected:"尚未勾選任何頁面。", range:"範圍內沒有頁面，請檢查格式（例：1-3, 5, 8-10）。",
+            multiple:"沒有符合倍數的頁面。", even:"沒有偶數頁。"}[cfg.scope] || "尚無頁面。";
+  }
+  function syncPnRows(){
+    const sc=$("pnScope").value;
+    $("pnMultRow").style.display = sc==="multiple" ? "" : "none";
+    $("pnRangeRow").style.display = sc==="range" ? "" : "none";
+  }
+  function onPnScopeChange(){
+    const sc=$("pnScope").value;
+    // 奇偶／倍數通常是要跟著實際頁序（例如雙面列印奇數頁靠右、偶數頁靠左）
+    $("pnMode").value = (sc==="odd"||sc==="even"||sc==="multiple") ? "actual" : "seq";
+    syncPnRows(); updatePnPreview();
+  }
   function openPnModal(){
     $("pnScope").value = selected.size ? "selected" : "all";
-    updatePnPreview();
+    $("pnMode").value = "seq";
+    syncPnRows(); updatePnPreview();
     els.pnModal.classList.add("show");
   }
   function closePnModal(){ els.pnModal.classList.remove("show"); }
   function updatePnPreview(){
     const cfg=readPnForm(); const list=pnTargetList(cfg);
-    const total=Math.max(0, cfg.skipFirst?list.length-1:list.length);
-    const labels=[]; let c=cfg.start;
-    for(let i=0;i<list.length && labels.length<3;i++){ if(cfg.skipFirst&&i===0)continue; labels.push(makeLabel(cfg,c++,total)); }
-    $("pnPreview").textContent = list.length
-      ? "預覽："+labels.join("、")+(total>3?" …":"")+"（共 "+total+" 頁）"
-      : (cfg.scope==="selected"?"尚未勾選任何頁面。":"尚無頁面。");
+    const {total,items}=pnNumbers(cfg,list);
+    if(!items.length){ $("pnPreview").textContent=emptyMsg(cfg); return; }
+    const shown=items.slice(0,4).map(o=>"第"+o.idx+"頁→"+makeLabel(cfg,o.n,total));
+    $("pnPreview").textContent = "預覽："+shown.join("、")+(items.length>4?" …":"")+"（共 "+items.length+" 頁）";
   }
   function applyPn(){
     const cfg=readPnForm(); const list=pnTargetList(cfg);
-    if(!list.length){ toast(cfg.scope==="selected"?"請先勾選頁面":"尚無頁面",true); return; }
-    const total=Math.max(0, cfg.skipFirst?list.length-1:list.length);
-    let c=cfg.start, applied=0;
-    list.forEach((p,i)=>{
-      if(cfg.skipFirst&&i===0) return;
-      p.num={ text:makeLabel(cfg,c++,total), pos:cfg.pos, size:cfg.size, color:cfg.color };
-      invalidateThumb(p.uid); applied++;
+    const {total,items}=pnNumbers(cfg,list);
+    if(!items.length){ toast(emptyMsg(cfg),true); return; }
+    items.forEach(o=>{
+      o.p.num={ text:makeLabel(cfg,o.n,total), pos:cfg.pos, size:cfg.size, color:cfg.color };
+      invalidateThumb(o.p.uid);
     });
     renderThumbs(); renderMain(); updateUI(); commit(); closePnModal();
-    toast("已套用頁碼到 "+applied+" 頁");
+    toast("已套用頁碼到 "+items.length+" 頁");
   }
   function removePn(){
     const cfg=readPnForm(); const list=pnTargetList(cfg);
-    let n=0; list.forEach(p=>{ if(p.num){ p.num=null; invalidateThumb(p.uid); n++; } });
+    let n=0; list.forEach(({p})=>{ if(p.num){ p.num=null; invalidateThumb(p.uid); n++; } });
     if(!n){ toast("所選範圍沒有頁碼可移除"); closePnModal(); return; }
     renderThumbs(); renderMain(); updateUI(); commit(); closePnModal();
     toast("已移除 "+n+" 頁的頁碼");
@@ -1149,7 +1366,8 @@
   ["nuCount","nuSheet","nuOrient","nuGap","nuMargin","nuDpi","nuScope"].forEach(id=>$(id).addEventListener("change",updateNupDesc));
   $("pnClose").onclick=closePnModal; $("pnApply").onclick=applyPn; $("pnRemove").onclick=removePn;
   els.pnModal.addEventListener("click",e=>{ if(e.target===els.pnModal) closePnModal(); });
-  ["pnScope","pnStart","pnPrefix","pnSuffix","pnTotal","pnPos","pnSize","pnColor","pnSkip"].forEach(id=>{
+  $("pnScope").addEventListener("change",onPnScopeChange);
+  ["pnMult","pnRange","pnMode","pnStart","pnPrefix","pnSuffix","pnTotal","pnPos","pnSize","pnColor","pnSkip"].forEach(id=>{
     $(id).addEventListener("change",updatePnPreview); $(id).addEventListener("input",updatePnPreview);
   });
   els.btnDownload.onclick=downloadAll; els.btnExtract.onclick=extractSelected; els.btnPng.onclick=exportPng;
@@ -1169,6 +1387,8 @@
   els.overlay.addEventListener("pointermove",onMove);
   els.overlay.addEventListener("pointerup",onUp);
   els.overlay.addEventListener("pointercancel",onUp);
+  els.overlay.addEventListener("dblclick",onDblClick);
+  $("selDel").addEventListener("click",e=>{ e.stopPropagation(); deleteSelShape(); });
 
   document.addEventListener("keydown",e=>{
     if(/input|textarea|select/i.test(e.target.tagName))return;
@@ -1179,7 +1399,7 @@
     if($("cmpModal").classList.contains("show")){ if(e.key==="Escape")closeCmpModal(); return; }
     if(e.key==="ArrowDown"||e.key==="ArrowRight"){e.preventDefault();stepPage(1);}
     else if(e.key==="ArrowUp"||e.key==="ArrowLeft"){e.preventDefault();stepPage(-1);}
-    else if((e.key==="Delete"||e.key==="Backspace")&&currentUid&&tool==="none"){e.preventDefault();deletePages(targets());}
+    else if((e.key==="Delete"||e.key==="Backspace")&&currentUid&&tool==="none"){ e.preventDefault(); if(selShape) deleteSelShape(); else deletePages(targets()); }
     else if((e.ctrlKey||e.metaKey)&&(e.key==="z"||e.key==="Z")){ e.preventDefault(); if(e.shiftKey)redo(); else undo(); }
     else if((e.ctrlKey||e.metaKey)&&e.key==="y"){ e.preventDefault(); redo(); }
     else if(e.key==="+"||e.key==="="){setZoom(zoom*1.2);}
